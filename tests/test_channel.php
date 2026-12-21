@@ -113,6 +113,10 @@ try {
         @file_get_contents("http://127.0.0.1:{$chPort}/", false, $ctx401);
         assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET / returns 401');
 
+        $catRaw = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=catalog", false, $ctx401);
+        $catData = json_decode($catRaw, true);
+        assertCh(str_contains($http_response_header[0] ?? '', '200') && ($catData['ok'] ?? false) === true && count($catData['plans'] ?? []) >= 1, 'public GET /api.php?op=catalog returns 200 with plans');
+
         @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
         assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
 
@@ -162,6 +166,49 @@ try {
             $badNipErr = $e->getCode();
         }
         assertCh($badNipErr === 422, 'invalid NIP rejected with 422 from central router');
+
+        // Live central offers override verification against an ephemeral offers/channel mock
+        $mockDir = $tmp . '/mock-offers';
+        mkdir($mockDir, 0700, true);
+        file_put_contents($mockDir . '/api.php', <<<'PHP'
+<?php
+header('Content-Type: application/json');
+echo json_encode([
+    'ok' => true,
+    'channel' => [
+        'channel_id' => $_GET['channel'] ?? 'unknown',
+        'plans_sha256' => 'override_sha_123',
+        'plans' => [[
+            'id' => 'dynamic-plan',
+            'name' => 'Dynamic Central Plan',
+            'mode' => 'payment',
+            'interval' => 'one_time',
+            'net_minor' => 77700,
+            'currency' => 'PLN',
+        ]],
+    ],
+]);
+PHP
+        );
+        $mockPort = 18983;
+        $pidM = (int)trim((string)shell_exec(sprintf('php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!', $mockPort, escapeshellarg($mockDir))));
+        try {
+            $mReady = false;
+            for ($i = 0; $i < 20; $i++) {
+                usleep(80000);
+                if (is_string(@file_get_contents("http://127.0.0.1:{$mockPort}/api.php?op=offers/channel&channel=x"))) {
+                    $mReady = true;
+                    break;
+                }
+            }
+            assertCh($mReady, 'mock central offers server started');
+            $dyn = ChannelRouterClient::fetchLivePlans(['router_api_url' => "http://127.0.0.1:{$mockPort}", 'channel_id' => ChannelConfig::CHANNEL_ID]);
+            assertCh($dyn['source'] === 'api.prototypowanie.pl' && (int)$dyn['plans'][0]['net_minor'] === 77700, 'fetchLivePlans applies live central price updates');
+        } finally {
+            if ($pidM > 0) shell_exec("kill {$pidM} 2>/dev/null || true");
+            @unlink($mockDir . '/api.php');
+            @rmdir($mockDir);
+        }
     } finally {
         if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
         if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");

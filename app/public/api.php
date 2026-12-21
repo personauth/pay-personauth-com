@@ -41,6 +41,17 @@ try {
             'router_api_url' => $cfg['router_api_url'],
         ]);
     }
+    if ($op === 'catalog' && $method === 'GET') {
+        $live = ChannelRouterClient::fetchLivePlans($cfg);
+        $sendJson(200, [
+            'ok' => true,
+            'channel_id' => $cfg['channel_id'],
+            'domain' => $cfg['domain'],
+            'source' => $live['source'],
+            'plans_sha256' => $live['plans_sha256'],
+            'plans' => $live['plans'],
+        ]);
+    }
     if ($op === 'auth/login' && $method === 'GET') {
         ChannelAuth::beginLogin($cfg, (string)($_GET['plan'] ?? ''));
     }
@@ -62,7 +73,8 @@ try {
     $actor = ChannelAuth::requireUser($cfg);
 
     if ($op === 'plans' && $method === 'GET') {
-        $sendJson(200, ['ok' => true, 'plans' => ChannelConfig::plans()]);
+        $live = ChannelRouterClient::fetchLivePlans($cfg);
+        $sendJson(200, ['ok' => true, 'source' => $live['source'], 'plans' => $live['plans']]);
     }
     if ($op === 'company/lookup') {
         $body = [];
@@ -102,8 +114,9 @@ try {
             $sendJson(400, ['ok' => false, 'error' => 'Wymagane poprawne ciało JSON.']);
         }
         $planId = trim((string)($body['plan_id'] ?? ''));
+        $live = ChannelRouterClient::fetchLivePlans($cfg);
         $selected = null;
-        foreach (ChannelConfig::plans() as $p) {
+        foreach ($live['plans'] as $p) {
             if ($p['id'] === $planId) {
                 $selected = $p;
                 break;
