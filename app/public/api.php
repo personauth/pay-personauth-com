@@ -115,6 +115,14 @@ try {
         $extId = 'ch_' . bin2hex(random_bytes(10));
         $cc = strtoupper(trim((string)($body['buyer_country'] ?? 'PL'))) ?: 'PL';
         $vatId = trim((string)($body['buyer_vat_id'] ?? ''));
+        $buyerStreet = trim((string)($body['buyer_street'] ?? ''));
+        $buyerLine2 = trim((string)($body['buyer_address_line2'] ?? ''));
+        $buyerPostal = trim((string)($body['buyer_postal_code'] ?? ''));
+        $buyerCity = trim((string)($body['buyer_city'] ?? ''));
+        $line1 = trim($buyerStreet . ($buyerLine2 !== '' ? ' ' . $buyerLine2 : ''));
+        $line2 = trim($buyerPostal . ($buyerCity !== '' ? ' ' . $buyerCity : ''));
+        $composedAddress = implode(', ', array_values(array_filter([$line1, $line2], static fn(string $v): bool => $v !== '')));
+        $buyerAddress = $composedAddress !== '' ? $composedAddress : trim((string)($body['buyer_address'] ?? ''));
         $previewRoute = ChannelRouterClient::localGeoFallback($cc, (string)$selected['mode'], (string)$selected['currency'], $vatId);
         $net = (int)$selected['net_minor'];
         $vat = (int)round($net * (((int)$previewRoute['vat_bps']) / 10000));
@@ -132,10 +140,22 @@ try {
             'buyer_country' => $cc,
             'buyer_vat_id' => $vatId,
             'buyer_name' => trim((string)($body['buyer_name'] ?? '')),
-            'buyer_address' => trim((string)($body['buyer_address'] ?? '')),
+            'buyer_street' => $buyerStreet,
+            'buyer_address_line2' => $buyerLine2,
+            'buyer_postal_code' => $buyerPostal,
+            'buyer_city' => $buyerCity,
+            'buyer_address' => $buyerAddress,
+            'return_url' => rtrim((string)$cfg['base_url'], '/') . '/?paid=1&order=' . rawurlencode($extId),
+            'cancel_url' => rtrim((string)$cfg['base_url'], '/') . '/?cancelled=1&order=' . rawurlencode($extId),
         ]);
-        $order = $store->createOrder($actor, $selected, $body + ['external_order_id' => $extId], $routed);
-        $sendJson(200, ['ok' => true, 'order' => $order, 'routing' => $routed]);
+        $order = $store->createOrder($actor, $selected, $body + ['external_order_id' => $extId, 'buyer_address' => $buyerAddress], $routed);
+        $checkoutUrl = trim((string)($routed['intent']['checkout_url'] ?? $routed['checkout_url'] ?? ''));
+        $sendJson(200, [
+            'ok' => true,
+            'checkout_url' => ($checkoutUrl !== '' ? $checkoutUrl : null),
+            'order' => $order,
+            'routing' => $routed,
+        ]);
     }
 
     $sendJson(404, ['ok' => false, 'error' => 'Nieznana operacja API kanału.']);

@@ -30,7 +30,27 @@ try {
     $gateHtml = ChannelRenderer::renderLoginGate($cfg);
     assertCh(str_contains($gateHtml, '/api.php?op=auth/login'), 'login gate links to PersonAuth');
     $portalHtml = ChannelRenderer::renderPortal($cfg, ['email' => 'buyer@example.pl'], ChannelConfig::plans(), [], 'csrf');
-    assertCh(str_contains($portalHtml, 'id="lookupVatBtn"') && str_contains($portalHtml, 'id="vatStatus"') && str_contains($portalHtml, 'id="nameIn"') && str_contains($portalHtml, 'id="addrIn"') && str_contains($portalHtml, 'IE — Irlandia'), 'portal UI includes VAT autocomplete and full EU countries');
+    assertCh(
+        str_contains($portalHtml, 'autocomplete="on"')
+        && str_contains($portalHtml, 'autocomplete="organization"')
+        && str_contains($portalHtml, 'autocomplete="address-line1"')
+        && str_contains($portalHtml, 'autocomplete="address-line2"')
+        && str_contains($portalHtml, 'autocomplete="postal-code"')
+        && str_contains($portalHtml, 'autocomplete="address-level2"')
+        && str_contains($portalHtml, 'autocomplete="country"')
+        && str_contains($portalHtml, 'id="lookupVatBtn"')
+        && str_contains($portalHtml, 'id="toggleBillingBtn"')
+        && str_contains($portalHtml, 'id="paySubmitBtn"')
+        && str_contains($portalHtml, 'id="streetIn"')
+        && str_contains($portalHtml, 'id="aptIn"')
+        && str_contains($portalHtml, 'id="postalIn"')
+        && str_contains($portalHtml, 'id="cityIn"')
+        && str_contains($portalHtml, 'id="vatStatus"')
+        && str_contains($portalHtml, 'id="nameIn"')
+        && str_contains($portalHtml, 'id="addrIn"')
+        && str_contains($portalHtml, 'IE — Irlandia'),
+        'portal UI includes NIP billing toggle, structured autofill address fields, and full EU countries'
+    );
 
     // 2. Geo fallback routing rules (PL / DE VAT-UE / US)
     $pl = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
@@ -124,6 +144,14 @@ try {
             'gross_minor' => (int)$plans[0]['net_minor'] + (int)round(((int)$plans[0]['net_minor']) * 0.23),
             'buyer_email' => 'customer@example.pl',
             'buyer_country' => 'PL',
+            'buyer_name' => 'Example Sp. z o.o.',
+            'buyer_street' => 'ul. Marszałkowska 1',
+            'buyer_address_line2' => 'lok. 12',
+            'buyer_postal_code' => '00-001',
+            'buyer_city' => 'Warszawa',
+            'buyer_address' => 'ul. Marszałkowska 1 lok. 12, 00-001 Warszawa',
+            'return_url' => 'https://pay.personauth.com/?paid=1&order=ch_test_001',
+            'cancel_url' => 'https://pay.personauth.com/?cancelled=1&order=ch_test_001',
         ]);
         assertCh($routed['routing_source'] === 'api.prototypowanie.pl' && !empty($routed['intent']['id']), 'channel routed intent to api.prototypowanie.pl');
 
