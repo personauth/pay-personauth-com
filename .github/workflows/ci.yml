@@ -17,11 +17,100 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
+          extensions: pdo_sqlite, sqlite3
           coverage: none
-      - name: Lint PHP sources and run channel tests
+      - name: Lint PHP and validate JSON manifests
         run: |
           set -euo pipefail
-          for f in app/lib/*.php app/public/*.php; do
+          for f in app/lib/*.php app/public/*.php tests/test_channel.php; do
             php -l "$f"
           done
-          php tests/test_channel.php
+          python3 -c 'import json; json.load(open("ssot/project.ssot.json")); json.load(open("errors/catalog.v1.json"))'
+      - name: Run standalone PHP unit and auth-gate smoke tests
+        run: |
+          php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require_once 'app/lib/ChannelConfig.php';
+          require_once 'app/lib/ChannelRouterClient.php';
+          require_once 'app/lib/ChannelStore.php';
+          require_once 'app/lib/ChannelRenderer.php';
+
+          use Onitok\Channel\ChannelConfig;
+          use Onitok\Channel\ChannelRenderer;
+          use Onitok\Channel\ChannelRouterClient;
+
+          function check(bool $cond, string $msg): void {
+              if (!$cond) {
+                  fwrite(STDERR, "FAIL: {$msg}\n");
+                  exit(1);
+              }
+          }
+
+          $cfg = ChannelConfig::load();
+          $gateHtml = ChannelRenderer::renderLoginGate($cfg);
+          check(str_contains($gateHtml, '/api.php?op=auth/login'), 'login gate links to PersonAuth');
+          $portalHtml = ChannelRenderer::renderPortal($cfg, ['email' => 'buyer@example.pl'], ChannelConfig::plans(), [], 'csrf');
+          check(str_contains($portalHtml, 'id="lookupVatBtn"') && str_contains($portalHtml, 'IE — Irlandia'), 'portal UI renders VAT lookup and EU countries');
+
+          $pl = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
+          $de = ChannelRouterClient::localGeoFallback('DE', 'subscription', 'EUR', 'DE123456789');
+          $us = ChannelRouterClient::localGeoFallback('US', 'payment', 'USD', '');
+          check($pl['region'] === 'PL' && $pl['vat_bps'] === 2300 && $pl['provider_order'][0] === 'stripe', 'PL fallback');
+          check($de['region'] === 'EU' && $de['vat_bps'] === 0, 'DE VAT-UE fallback');
+          check($us['region'] === 'GLOBAL' && $us['vat_bps'] === 0, 'US export fallback');
+
+          $tmp = sys_get_temp_dir() . '/pay-ci-' . bin2hex(random_bytes(4));
+          mkdir($tmp, 0700, true);
+          $chPort = 18982;
+          $chCfgFile = $tmp . '/channel.config.php';
+          $chDbFile = $tmp . '/channel.sqlite';
+          file_put_contents($chCfgFile, "<?php\nreturn " . var_export([
+              'base_url' => "http://127.0.0.1:{$chPort}",
+              'router_api_url' => 'http://127.0.0.1:18981',
+              'channel_secret' => 'ci_dummy_secret',
+              'db_path' => $chDbFile,
+              'allow_loopback' => true,
+          ], true) . ";\n");
+          $pid = (int)trim((string)shell_exec(sprintf(
+              'PAY_CHANNEL_LIB_DIR=%s PAY_CHANNEL_CONFIG=%s PAY_CHANNEL_DB=%s PAY_CHANNEL_ALLOW_LOOPBACK=1 php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
+              escapeshellarg(getcwd() . '/app/lib'),
+              escapeshellarg($chCfgFile),
+              escapeshellarg($chDbFile),
+              $chPort,
+              escapeshellarg(getcwd() . '/app/public')
+          )));
+          try {
+              $ready = false;
+              for ($i = 0; $i < 30; $i++) {
+                  usleep(100000);
+                  $hc = @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=healthz");
+                  if (is_string($hc) && str_contains($hc, ChannelConfig::CHANNEL_ID)) {
+                      $ready = true;
+                      break;
+                  }
+              }
+              check($ready, 'channel server started');
+              $ctx = stream_context_create(['http' => ['ignore_errors' => true, 'follow_location' => 0]]);
+              @file_get_contents("http://127.0.0.1:{$chPort}/", false, $ctx);
+              check(str_contains($http_response_header[0] ?? '', '401'), 'GET / returns 401');
+              @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx);
+              check(str_contains($http_response_header[0] ?? '', '401'), 'GET /api.php?op=plans returns 401');
+              @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=auth/login", false, $ctx);
+              $loc = '';
+              foreach ($http_response_header ?? [] as $hdr) {
+                  if (stripos($hdr, 'Location:') === 0) {
+                      $loc = trim(substr($hdr, 9));
+                  }
+              }
+              check(str_contains($loc, 'https://personauth.com/oauth/authorize') && str_contains($loc, 'client_id=' . ChannelConfig::CHANNEL_ID), 'auth/login redirects to PersonAuth');
+              echo "PASS standalone CI unit + auth-gate checks for " . ChannelConfig::CHANNEL_ID . "\n";
+          } finally {
+              if ($pid > 0) {
+                  @posix_kill($pid, 15);
+              }
+              @unlink($chCfgFile);
+              @unlink($chDbFile);
+              @rmdir($tmp);
+          }
+          PHP
