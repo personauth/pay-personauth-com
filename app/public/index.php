@@ -18,11 +18,15 @@ use Onitok\Channel\ChannelRenderer;
 use Onitok\Channel\ChannelRouterClient;
 use Onitok\Channel\ChannelStore;
 
+header_remove('X-Powered-By');
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');
+header('Strict-Transport-Security: max-age=31536000');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('X-Frame-Options: DENY');
+$cspNonce = base64_encode(random_bytes(16));
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{$cspNonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://personauth.com https://api.prototypowanie.pl; frame-ancestors 'none'; base-uri 'self'");
 
 $cfg = ChannelConfig::load();
 $actor = ChannelAuth::actor($cfg);
@@ -33,4 +37,4 @@ if ($actor === null) {
 }
 $store = new ChannelStore((string)$cfg['db_path']);
 $liveCatalog = ChannelRouterClient::fetchLivePlans($cfg);
-echo ChannelRenderer::renderPortal($cfg, $actor, $liveCatalog['plans'], $store->listByCustomer((string)$actor['email']), ChannelAuth::csrfToken());
+echo ChannelRenderer::renderPortal($cfg, $actor, $liveCatalog['plans'], $store->listByCustomer((string)$actor['email']), ChannelAuth::csrfToken(), $cspNonce);

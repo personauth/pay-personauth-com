@@ -49,8 +49,9 @@ final class ChannelRenderer
 HTML;
     }
 
-    public static function renderPortal(array $cfg, array $actor, array $plans, array $orders, string $csrf): string
+    public static function renderPortal(array $cfg, array $actor, array $plans, array $orders, string $csrf, string $cspNonce = ''): string
     {
+        $nonceAttr = $cspNonce !== '' ? ' nonce="' . self::h($cspNonce) . '"' : '';
         $brand = self::h((string)$cfg['brand']);
         $domain = self::h((string)$cfg['domain']);
         $email = self::h((string)$actor['email']);
@@ -220,7 +221,7 @@ HTML;
       <div id="ordersBox"></div>
     </div>
   </div>
-  <script>
+  <script{$nonceAttr}>
     (function () {
       var PLANS = {$plansJson};
       var ORDERS = {$ordersJson};

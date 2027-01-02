@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-009",
+  "summary": "harden security headers and csp script nonces on pay.personauth.com",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-009/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "app/lib/ChannelRenderer.php",
+    "app/public/api.php",
+    "app/public/index.php"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "9adce9d27016d3724257511395b524a4f4b09e91",
+    "targetBranch": "main",
+    "outcome": "Emit HSTS, remove X-Powered-By, apply per-request CSP script nonces in app/public/index.php / ChannelRenderer::renderPortal(), and add strict JSON API headers in app/public/api.php.",
+    "nonGoals": [
+      "Do not modify payment logic, OIDC auth flow, or router endpoints."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add header_remove('X-Powered-By'), HSTS, and per-request CSP nonces matching onitok-com/pay and onitok-com/user.",
+      "components": [
+        {
+          "name": "pay-channel-http",
+          "paths": [
+            "app/public/index.php",
+            "app/public/api.php",
+            "app/lib/ChannelRenderer.php"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Optional string $cspNonce = '' parameter added to ChannelRenderer::renderPortal()."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "php -l app/public/index.php",
+          "php -l app/public/api.php",
+          "php -l app/lib/ChannelRenderer.php",
+          "php tests/test_channel.php",
+          "PYTHONDONTWRITEBYTECODE=1 ./project/governance-check.sh"
+        ],
+        "evidence": "PHP lint, unit tests, and governance checks pass with zero errors."
+      }
+    ]
+  }
+}
